@@ -39,7 +39,9 @@ sync<int64_t> Syscall::mmap(Thread thread) {
     if (file == nullptr || file->kind != FileKind::NODE) {
       co_return EBADF;
     }
-    if (file->mode == 1) co_return Errno::EACCES;
+    if (file->mode == 1 ||
+        (file->mode == 0 && (flags & VMM::MAP_TYPE) == VMM::MAP_SHARED &&
+         (prot & VMM::PROT_WRITE))) co_return Errno::EACCES;
     if (!co_await file->node->is_file()) {
       co_return Errno::ENODEV;
     }
