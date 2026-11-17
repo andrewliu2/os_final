@@ -10,4 +10,24 @@ How does your implementation
 * writes by C are observed by A?
 * the in-memory state stays consistent?
 
+The mounted filesystem keeps one node for each inode it has looked up.
+Each regular file node owns a cache of physical pages indexed by file
+offset. A shared mapping faults the corresponding cached page into the
+process address space. A read copies from that same page, so it sees
+stores made through the mapping.
 
+A write to an existing file updates the cached pages directly. Any
+shared mapping of those offsets uses the same physical pages, so it sees
+the written bytes. Writes can extend the in-memory file size, and
+unwritten gaps read as zeros. No cached changes are written to the disk
+image.
+
+A mutex protects creation and lookup of cached pages so concurrent
+faults and system calls cannot create separate pages for the same inode
+and offset. The filesystem retains the nodes and their cached pages
+after descriptors close and mappings disappear. Shared mappings across
+fork use the same backing pages, including anonymous pages first faulted
+after fork. Private mappings retain their own copies. Concurrent
+accesses to the same bytes still require synchronization by the
+applications, just as shared memory does. A new boot starts with an
+empty cache and reads the original disk contents.
