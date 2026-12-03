@@ -134,3 +134,9 @@ char *getcwd(char *buf, size_t size) {
 int nanosleep(const struct timespec *request, struct timespec *remaining) {
   return (int)syscall(SYS_nanosleep, request, remaining);
 }
+
+#include <sys/socket.h>
+int socket(int domain, int type, int protocol) { return (int)syscall(41, domain, type, protocol); }
+int bind(int fd, const struct sockaddr *address, socklen_t length) { return (int)syscall(49, fd, address, length); }
+ssize_t sendto(int fd, const void *buffer, size_t length, int flags, const struct sockaddr *address, socklen_t address_length) { return syscall(44, fd, buffer, length, flags, address, address_length); }
+ssize_t recvfrom(int fd, void *buffer, size_t length, int flags, struct sockaddr *address, socklen_t *address_length) { return syscall(45, fd, buffer, length, flags, address, address_length); }

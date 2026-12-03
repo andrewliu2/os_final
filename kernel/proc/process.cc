@@ -51,6 +51,8 @@ Process Process::image(uint64_t pid) {
                                      VMM::new_vmes(), false)};
 }
 
+void wake_socket_waiters();
+
 sync<bool> Process::replace_image(Thread thread, Process image) {
   const Process old = thread->process;
   auto exec_proof = co_await old->exec_lock;
@@ -69,6 +71,7 @@ sync<bool> Process::replace_image(Thread thread, Process image) {
     image->exit_setter = std::move(old->exit_setter);
     image->exited = old->exited;
   }
+  wake_socket_waiters();
   image->ppid = old->ppid;
   image->parent_exited = old->parent_exited;
   old->threads.fetch_sub(1);
@@ -92,11 +95,14 @@ void Process::exit_group(int status) const {
   if (pcb_->pid == 1 && pcb_->notify_exit) {
     shutdown(false);
   }
-  LockGuard g{pcb_->lock};
-  if (!pcb_->exiting_) {
-    pcb_->group_status = status;
-    pcb_->exiting_.set(true);
+  {
+    LockGuard g{pcb_->lock};
+    if (!pcb_->exiting_) {
+      pcb_->group_status = status;
+      pcb_->exiting_.set(true);
+    }
   }
+  wake_socket_waiters();
 }
 
 void Process::thread_ended(Thread thread, int64_t code) const {

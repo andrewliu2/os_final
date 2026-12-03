@@ -61,6 +61,10 @@ void Syscall::init_core() {
 //   Q: Which part of the thread's state changes?
 sync<int64_t> Syscall::dispatch(Thread thread, uint32_t number) {
   switch (number) {
+  case 41: return socket(std::move(thread));
+  case 49: return bind(std::move(thread));
+  case 44: return sendto(std::move(thread));
+  case 45: return recvfrom(std::move(thread));
   case 292: return dup3(std::move(thread));
   case 293: return pipe2(std::move(thread));
   case 80: return chdir(std::move(thread));
