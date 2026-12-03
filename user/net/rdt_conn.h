@@ -10,7 +10,7 @@
 //   while (...) {
 //     char msg[RDT_MAX_MSG];
 //     int r = rdt_conn_poll(&c, msg, sizeof(msg), 50);
-//     if (r == 1) { ...msg is "START", "FIRE B 7", ... }
+//     if (r == 1) { ...msg is "START", "FIRE 1 6", ... }
 //     if (r == RDT_GAVE_UP) { ...the peer is gone... }
 //     if (!c.r.waiting && <something to send>) rdt_conn_send(&c, ...);
 //   }

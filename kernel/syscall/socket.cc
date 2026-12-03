@@ -1,4 +1,5 @@
 #include "syscall/syscall.h"
+#include "net/net.h"
 #include "proc/pcb.h"
 #include "proc/tcb.h"
 
@@ -61,14 +62,8 @@ void udp_deliver(uint16_t dst_port, uint32_t src_ip, uint16_t src_port,
   if (auto waiter = socket->waiters.remove()) impl::ready_queue.add(waiter);
 }
 
-#ifdef UDP_LOOPBACK
-int udp_send(uint16_t src_port, uint32_t, uint16_t dst_port, const void *buf, uint16_t len) {
-  udp_deliver(dst_port, 0x7f000001, src_port, buf, len); // 127.0.0.1, host order
-  return 0;
-}
-#else
-extern int udp_send(uint16_t, uint32_t, uint16_t, const void *, uint16_t) __attribute__((weak));
-#endif
+// udp_send comes from net/udp.cc, which also loops back 127.x.x.x and our
+// own address, so game.c's UDP_LOOPBACK mode needs nothing from the kernel.
 
 sync<int64_t> Syscall::socket(Thread thread) {
   if (thread->state.rdi != 2 || thread->state.rsi != 2 || thread->state.rdx != 0) co_return EINVAL;
@@ -108,9 +103,6 @@ sync<int64_t> Syscall::sendto(Thread thread) {
   if (address.family != 2 || !source) co_return EINVAL;
   auto bytes = new char[len];
   if (!co_await VMM::copy_in(process, bytes, VA{thread->state.rsi}, len)) { delete[] bytes; co_return EFAULT; }
-#ifndef UDP_LOOPBACK
-  if (!udp_send) { delete[] bytes; co_return ENOSYS; }
-#endif
   int result = udp_send(source, swap32(address.ip), swap(address.port), bytes, uint16_t(len));
   delete[] bytes;
   co_return result < 0 ? result : int64_t(len);

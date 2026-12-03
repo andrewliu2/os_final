@@ -1,7 +1,12 @@
-// Weak placeholders for the functions Part 1 (driver) and Part 3 (sockets)
-// provide, so the kernel links while those parts aren't merged yet. A real
-// definition anywhere in the kernel replaces the one here: no need to delete
-// this file when they land.
+// Weak placeholders for the functions Part 1 (driver) provides, so the
+// kernel links while the driver isn't merged yet. A real definition anywhere
+// in the kernel replaces the one here.
+//
+// Delete each one once its real version lands. While a weak one is here, a
+// real definition whose parameters differ from net/net.h doesn't replace it:
+// in C++ that's a different function (an overload), so the kernel links and
+// the stub quietly runs instead. Without the stub, that's a link error. (That
+// is why there's no udp_deliver here any more: syscall/socket.cc has it.)
 //
 // They're alone in this file on purpose: a weak function in the same file
 // as its callers could get inlined into them.
@@ -20,7 +25,3 @@
   static const uint8_t none[6] = {};
   return none;
 }
-
-// No sockets: datagrams are dropped.
-[[gnu::weak]] void udp_deliver(uint16_t, uint32_t, uint16_t, const void *,
-                               uint16_t) {}

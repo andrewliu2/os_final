@@ -5,7 +5,7 @@
 //
 // Every datagram is one line of text, "<seq> <TYPE> <args>":
 //
-//   7 FIRE B 7          a message; seq counts up from 1, per sender
+//   7 FIRE 1 6          a message; seq counts up from 1, per sender
 //   0 ACK 7             "I got your 7"; ACKs carry seq 0 and aren't ACKed
 //
 // Stop-and-wait: each side has at most one message out at a time. It's

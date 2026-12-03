@@ -12,8 +12,8 @@
 //     Only the bytes on the wire are big-endian, and only Part 2 touches them.
 //   - buf/len is the Ethernet PAYLOAD: no 14-byte Ethernet header, no FCS.
 //   - Every function here can be called from any core. None of them blocks.
-//   - Until Part 1 and Part 3 are linked in, net/stubs.cc provides weak
-//     placeholders for the functions they own, so the kernel still links.
+//   - Until Part 1 is linked in, net/stubs.cc provides weak placeholders
+//     for eth_send and e1000_mac, so the kernel still links.
 
 #include <cstdint>
 
