@@ -4,7 +4,8 @@
 //   rdt_host_peer <port> [drop] [seed]
 //
 // It sends HELLO to 127.0.0.1:<port>, then fires at A1, A2, ... J10 in
-// order and answers every shot with MISS (so it always wins). It drops a
+// order ("FIRE 0 0", "FIRE 0 1", ..., the game's 0-9 coordinates) and
+// answers every shot with MISS (so it always wins). It drops a
 // fraction of what it receives, like the driver's switch. Exit 0 if it won.
 
 #define _POSIX_C_SOURCE 200809L
@@ -84,8 +85,7 @@ int main(int argc, char **argv) {
     if (state == MY_TURN && next_shot < 100) {
       char msg[32];
       pending = next_shot++;
-      snprintf(msg, sizeof(msg), "FIRE %c %d", 'A' + pending / 10,
-               pending % 10 + 1);
+      snprintf(msg, sizeof(msg), "FIRE %d %d", pending / 10, pending % 10);
       queue(msg);
       state = WAIT_RESULT;
     }
@@ -113,27 +113,26 @@ int main(int argc, char **argv) {
           transmit(ack, ack_len);
         }
         if (what == RDT_DELIVER) {
-          char row;
-          int col;
+          int row, col;
           if (strcmp(body, "START") == 0 && state == WAIT_START) {
             state = MY_TURN;
-          } else if (sscanf(body, "RESULT %c %d", &row, &col) == 2 &&
+          } else if (sscanf(body, "RESULT %d %d", &row, &col) == 2 &&
                      state == WAIT_RESULT) {
-            if (row != 'A' + pending / 10 || col != pending % 10 + 1) {
+            if (row != pending / 10 || col != pending % 10) {
               fprintf(stderr, "RESULT for the wrong cell: %s\n", body);
               return 1;
             }
             results++;
             state = THEIR_TURN;
-          } else if (sscanf(body, "FIRE %c %d", &row, &col) == 2) {
+          } else if (sscanf(body, "FIRE %d %d", &row, &col) == 2) {
             char msg[48];
-            snprintf(msg, sizeof(msg), "RESULT %c %d MISS", row, col);
+            snprintf(msg, sizeof(msg), "RESULT %d %d MISS", row, col);
             queue(msg);
             if (state == THEIR_TURN) {
               state = MY_TURN;
             }
           } else if (strncmp(body, "GAMEOVER", 8) == 0) {
-            won = strcmp(body, "GAMEOVER 1") == 0;
+            won = strcmp(body, "GAMEOVER peer") == 0; // the loser sends it
             state = OVER;
             over_at = now_ms();
           } else if (strcmp(body, "QUIT") == 0) {

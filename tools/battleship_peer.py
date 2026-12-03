@@ -15,16 +15,18 @@ the host as 10.0.2.2. Two ways to play:
   (-netdev user,id=n0,hostfwd=udp:127.0.0.1:14390-10.0.2.15:4390):
       tools/battleship_peer.py --connect 127.0.0.1:14390
 
-The side that sends HELLO is player 1 and fires first. Messages:
+Messages (the format of user/battleship/game.c):
 
-  HELLO                          player 1: let's play
-  START                          player 2: ready, you fire first
-  FIRE <row> <col>               e.g. FIRE B 7 (rows A-J, columns 1-10)
+  HELLO                          let's play (the game sends it on start)
+  START                          the answer to HELLO
+  FIRE <row> <col>               0-9 each: FIRE 1 6 is the console's fire B7
   RESULT <row> <col> HIT|MISS|SUNK [ship]
-  GAMEOVER <winner>              1 or 2, sent by the player who lost
+  GAMEOVER peer                  sent by the player who lost: "you won"
   QUIT
 
---coords zero switches coordinates to 0-9 for both (FIRE 1 6 is B7).
+--coords letter1 switches coordinates to FIRE B 7 (rows A-J, columns 1-10).
+With --connect we send HELLO and fire first; with --listen we wait for a
+HELLO, answer START, and let the other side fire first.
 --drop 0.2 drops 20% of the datagrams it receives, like the driver's switch.
 --interactive lets you aim (fire B7, board, quit) instead of the computer.
 --self-test runs its own tests and exits.
@@ -262,7 +264,7 @@ def render(board, tracker):
 
 
 class Coords:
-    """Wire coordinates: "B 7" (letter1, the default) or "1 6" (zero)."""
+    """Wire coordinates: "1 6" (zero, the default) or "B 7" (letter1)."""
 
     def __init__(self, style):
         self.style = style
@@ -306,7 +308,7 @@ class Player:
     transmit. No sockets or real time in here, so tests can drive it."""
 
     def __init__(self, transmit, first, rng, clock=time.monotonic,
-                 coords="letter1", out=print, verbose=False, chooser=None):
+                 coords="zero", out=print, verbose=False, chooser=None):
         self.first = first  # player 1: sends HELLO, fires first
         self.me = 1 if first else 2
         self.rng = rng
@@ -415,7 +417,7 @@ class Player:
             self.out(f"they fire {where}: {outcome}" +
                      (f" ({ship})" if ship else ""))
             if self.board.all_sunk():
-                self.rdt.send(f"GAMEOVER {3 - self.me}")
+                self.rdt.send("GAMEOVER peer")
                 self.out("all our ships are sunk: we lost")
                 self._end("lost")
             elif self.state == "their_turn":
@@ -435,9 +437,12 @@ class Player:
                 self.out(render(self.board, self.tracker))
             self.state = "their_turn"
         elif kind == "GAMEOVER":
-            winner = args[0] if args else "?"
-            self.out(f"GAMEOVER: player {winner} wins")
-            self._end("won" if winner == str(self.me) else "lost")
+            # The loser sends it: "peer" (or nothing, or our player number)
+            # means we won. Anything else names the other side.
+            winner = args[0] if args else "peer"
+            won = winner in ("peer", "you", str(self.me))
+            self.out(f"GAMEOVER {winner}: we {'won' if won else 'lost'}")
+            self._end("won" if won else "lost")
         elif kind == "QUIT":
             self.out("they quit")
             self._end("quit")
@@ -685,9 +690,9 @@ def main():
                     help="local port with --connect (default: any)")
     ap.add_argument("--drop", type=float, default=0.0, metavar="P",
                     help="drop this fraction of received datagrams")
-    ap.add_argument("--coords", choices=["letter1", "zero"],
-                    default="letter1",
-                    help="FIRE B 7 (letter1, default) or FIRE 1 6 (zero)")
+    ap.add_argument("--coords", choices=["zero", "letter1"],
+                    default="zero",
+                    help="FIRE 1 6 (zero, the game's, default) or FIRE B 7")
     ap.add_argument("--interactive", action="store_true",
                     help="you aim: fire B7, board, quit")
     ap.add_argument("--seed", type=int, help="for a repeatable game")

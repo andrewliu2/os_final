@@ -54,22 +54,21 @@ Also part of Part 2:
 | `:02` | 10.0.0.2 | 10.0.0.1 | none | two VMs, socket netdev |
 | anything else | 10.0.2.15 | 10.0.2.2 | 10.0.2.2 | QEMU user networking (10.0.2.2 is the host) |
 
-## The game's wire format (Part 3, please confirm)
+## The game's wire format
 
-These are the choices `rdt.c` and `battleship_peer.py` make. Change both
-if the game does it differently.
+This matches `user/battleship/game.c`. `rdt.c` and `battleship_peer.py`
+follow it:
 
 - Each datagram is one line, `<seq> <TYPE> <args>`. Each side's seq counts
   up from 1.
 - An ACK is `0 ACK <seq>`. ACKs carry seq 0 and are never ACKed themselves.
-- The side that sends `HELLO` is player 1 and fires first. Player 2 answers
-  `START`.
-- `FIRE B 7`: row letter A–J, column 1–10, the same as the console command
-  `fire B7`. (`battleship_peer.py --coords zero` switches to 0–9 for both.)
-- `RESULT B 7 HIT|MISS|SUNK [ship]`, with ship names `carrier battleship
+- Each side sends `HELLO` when it starts, and the other answers `START`.
+- `FIRE 1 6`: row and column are both 0–9, so this is the console's
+  `fire B7`. (`battleship_peer.py --coords letter1` switches to `FIRE B 7`.)
+- `RESULT 1 6 HIT|MISS|SUNK [ship]`, with ship names `carrier battleship
   cruiser submarine destroyer`.
 - The player whose last ship sinks sends `RESULT ... SUNK ...` and then
-  `GAMEOVER <winner>`, where the winner is `1` or `2`.
+  `GAMEOVER peer`, meaning "you won".
 - After the game, keep receiving for a few seconds. If your ACK of their
   GAMEOVER was lost, they're still resending it.
 - A `1 HELLO` arriving after later messages means the peer restarted, so

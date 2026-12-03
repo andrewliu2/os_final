@@ -7,6 +7,8 @@ SpinLock socket_lock;
 Socket *sockets = nullptr;
 struct Address { uint16_t family, port; uint32_t ip; char zero[8]; };
 uint16_t swap(uint16_t n) { return uint16_t((n << 8) | (n >> 8)); }
+// sin_addr is big-endian; net/net.h takes and gives host order
+uint32_t swap32(uint32_t n) { return __builtin_bswap32(n); }
 struct WaitForDatagram {
   Socket &socket;
   Process process;
@@ -61,7 +63,7 @@ void udp_deliver(uint16_t dst_port, uint32_t src_ip, uint16_t src_port,
 
 #ifdef UDP_LOOPBACK
 int udp_send(uint16_t src_port, uint32_t, uint16_t dst_port, const void *buf, uint16_t len) {
-  udp_deliver(dst_port, 0x0100007f, src_port, buf, len);
+  udp_deliver(dst_port, 0x7f000001, src_port, buf, len); // 127.0.0.1, host order
   return 0;
 }
 #else
@@ -109,7 +111,7 @@ sync<int64_t> Syscall::sendto(Thread thread) {
 #ifndef UDP_LOOPBACK
   if (!udp_send) { delete[] bytes; co_return ENOSYS; }
 #endif
-  int result = udp_send(source, address.ip, swap(address.port), bytes, uint16_t(len));
+  int result = udp_send(source, swap32(address.ip), swap(address.port), bytes, uint16_t(len));
   delete[] bytes;
   co_return result < 0 ? result : int64_t(len);
 }
@@ -143,7 +145,7 @@ sync<int64_t> Syscall::recvfrom(Thread thread) {
   if (ok && thread->state.r8) {
     uint32_t capacity;
     ok = co_await VMM::copy_in(process, &capacity, VA{thread->state.r9}, sizeof(capacity));
-    Address address{2, swap(packet->port), packet->ip, {}};
+    Address address{2, swap(packet->port), swap32(packet->ip), {}};
     if (ok) ok = co_await VMM::copy_out(process, VA{thread->state.r8}, &address, capacity < sizeof(address) ? capacity : sizeof(address));
     uint32_t size = sizeof(address);
     if (ok) ok = co_await VMM::copy_out(process, VA{thread->state.r9}, &size, sizeof(size));
