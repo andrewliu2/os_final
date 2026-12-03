@@ -131,6 +131,10 @@ int chdir(const char *path) { return (int)syscall(SYS_chdir, path); }
 char *getcwd(char *buf, size_t size) {
   return syscall(SYS_getcwd, buf, size) < 0 ? NULL : buf;
 }
+int clock_gettime(clockid_t clock, struct timespec *tp) {
+  return (int)syscall(SYS_clock_gettime, clock, tp);
+}
+
 int nanosleep(const struct timespec *request, struct timespec *remaining) {
   return (int)syscall(SYS_nanosleep, request, remaining);
 }

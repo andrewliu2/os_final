@@ -24,6 +24,7 @@
 #define SYS_reboot 169
 #define SYS_gettid 186
 #define SYS_futex 202
+#define SYS_clock_gettime 228
 #define SYS_exit_group 231
 #define SYS_openat 257
 #define SYS_dup3 292

@@ -70,6 +70,7 @@ sync<int64_t> Syscall::dispatch(Thread thread, uint32_t number) {
   case 80: return chdir(std::move(thread));
   case 79: return getcwd(std::move(thread));
   case 35: return nanosleep(std::move(thread));
+  case 228: return clock_gettime(std::move(thread));
   case 202: return futex(std::move(thread));
   case 13:
     return Signals::action(std::move(thread));

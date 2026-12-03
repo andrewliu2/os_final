@@ -103,6 +103,7 @@ private:
   static sync<int64_t> chdir(Thread thread);
   static sync<int64_t> getcwd(Thread thread);
   static sync<int64_t> nanosleep(Thread thread);
+  static sync<int64_t> clock_gettime(Thread thread);
   static sync<int64_t> futex(Thread thread);
   static sync<int64_t> read(Thread thread);
   static sync<int64_t> write(Thread thread);

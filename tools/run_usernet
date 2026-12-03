@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Boots a test with an e1000 on QEMU user networking, to test the network
+# stack against tools/battleship_peer.py on the host (no second VM needed).
+#
+#   tools/run_usernet <test> [extra QEMU arguments]
+#
+# Like console_qemu: the keyboard is the console (COM2), the kernel's debug
+# output (COM1) prints here too, ^c ends QEMU.
+#
+# The guest is 10.0.2.15 (its MAC ends in 56, see kernel/net/ip.cc) and
+# reaches the host as 10.0.2.2. The host's UDP 127.0.0.1:14390 goes to the
+# guest's port 4390. Then, in another terminal:
+#   guest sends HELLO to 10.0.2.2:4390:  tools/battleship_peer.py --listen 4390
+#   host starts the game:   tools/battleship_peer.py --connect 127.0.0.1:14390
+#
+# Every frame is saved in build/<test>.usernet.pcap (open it in Wireshark).
+# Kernel ping test against the host: UTCS_OPTS="-O3 -DNET_PING_AT_BOOT=10"
+# after a make clean.
+
+set -e
+cd "$(dirname "$0")/.."
+TEST=${1:?usage: tools/run_usernet <test> [extra QEMU arguments]}
+shift
+
+UTCS_OPTS=${UTCS_OPTS:--O3} make "$TEST"
+
+echo "guest 10.0.2.15, host 10.0.2.2; host 127.0.0.1:14390 -> guest :4390"
+echo "frames -> build/$TEST.usernet.pcap; ^c terminates QEMU"
+
+`make qemu_cmd` `make qemu_config_flags` \
+  -no-reboot \
+  -nographic \
+  --monitor none \
+  `make -s "$TEST.qemu_disk_flags"` \
+  -serial file:/dev/stdout \
+  -serial stdio \
+  -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+  -device e1000,netdev=n0,mac=52:54:00:12:34:56 \
+  -netdev user,id=n0,net=10.0.2.0/24,hostfwd=udp:127.0.0.1:14390-10.0.2.15:4390 \
+  -object filter-dump,id=f0,netdev=n0,file="build/$TEST.usernet.pcap" \
+  "$@" || true

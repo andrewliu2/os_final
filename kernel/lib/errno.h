@@ -44,4 +44,8 @@ constexpr int64_t ENAMETOOLONG = -36;
 constexpr int64_t ENOSYS = -38;
 constexpr int64_t ELOOP = -40;
 constexpr int64_t EOVERFLOW = -75;
+// networking (net/)
+constexpr int64_t EMSGSIZE = -90;
+constexpr int64_t ENOBUFS = -105;
+constexpr int64_t ENETUNREACH = -101;
 } // namespace Errno
