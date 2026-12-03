@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Boots one of the two Battleship VMs, joined to the other by QEMU's socket
+# network (one virtual Ethernet cable between two QEMU processes).
+#
+#   tools/run_vm <test> 1    player 1: MAC ..:01, 10.0.0.1, listens
+#   tools/run_vm <test> 2    player 2: MAC ..:02, 10.0.0.2, connects
+#
+# Start player 1 first (player 2 waits for it). tools/run_battleship does
+# both in one tmux window.
+#
+# The keyboard is the console (COM2). The kernel's debug output (COM1) goes
+# to build/<test>.p<N>.debug (NET_DEBUG=stdout prints it here instead).
+# Every frame goes to build/<test>.p<N>.pcap: open it in Wireshark.
+#
+# Environment: NET_PORT (default from your uid, so two people on one lab
+# machine don't collide), NO_BUILD=1 to skip make.
+
+set -e
+cd "$(dirname "$0")/.."
+TEST=${1:?usage: tools/run_vm <test> 1|2 [extra QEMU arguments]}
+PLAYER=${2:?usage: tools/run_vm <test> 1|2 [extra QEMU arguments]}
+shift 2
+PORT=${NET_PORT:-$((20000 + $(id -u) % 20000))}
+
+case "$PLAYER" in
+1) NETDEV="socket,id=n0,listen=127.0.0.1:$PORT" ;;
+2) NETDEV="socket,id=n0,connect=127.0.0.1:$PORT" ;;
+*) echo "player must be 1 or 2" >&2; exit 1 ;;
+esac
+
+if [ -z "$NO_BUILD" ]; then
+  UTCS_OPTS=${UTCS_OPTS:--O3} make -s "$TEST"
+fi
+mkdir -p build
+
+DEBUG_OUT=build/$TEST.p$PLAYER.debug
+[ "$NET_DEBUG" = stdout ] && DEBUG_OUT=/dev/stdout
+
+if [ "$PLAYER" = 2 ]; then
+  # QEMU gives up at once if nobody listens yet: wait for player 1.
+  echo "player 2: waiting for player 1 on 127.0.0.1:$PORT"
+  for _ in $(seq 120); do
+    if command -v ss > /dev/null; then
+      ss -ltn "sport = :$PORT" | grep -q LISTEN && break
+    else
+      sleep 3 && break
+    fi
+    sleep 0.5
+  done
+fi
+
+echo "player $PLAYER: kernel log in $DEBUG_OUT, frames in build/$TEST.p$PLAYER.pcap; ^c ends QEMU"
+
+`make -s qemu_cmd` `make -s qemu_config_flags` \
+  -no-reboot \
+  -nographic \
+  --monitor none \
+  `make -s "$TEST.qemu_disk_flags"` \
+  -serial "file:$DEBUG_OUT" \
+  -serial stdio \
+  -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+  -device e1000,netdev=n0,mac=52:54:00:12:34:0$PLAYER \
+  -netdev "$NETDEV" \
+  -object filter-dump,id=f0,netdev=n0,file="build/$TEST.p$PLAYER.pcap" \
+  "$@" || true

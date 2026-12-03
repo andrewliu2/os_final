@@ -21,6 +21,8 @@
 #include "lib/debug.h"
 #include "lib/print.h"
 #include "mm/vmm.h"
+#include "net/e1000.h"
+#include "net/net.h"
 #include "proc/elf.h"
 #include "proc/pcb.h"
 #include "proc/tcb.h"
@@ -69,6 +71,12 @@ async<void> kernel_main() {
   fs = co_await Ext2::mount(disk);
   Files::filesystem = fs;
 
+  // (1.5) the network card, if QEMU has one (-device e1000): the driver
+  // polls it from a task of its own until init exits
+  if (e1000_init()) {
+    net_init();
+  }
+
   // (2) find /sbin/init
   auto init = co_await fs->find(fs->root, "/sbin/init");
   if (init == nullptr) {
@@ -101,5 +109,7 @@ async<void> kernel_main() {
 
   // (6) wait for it to exit: its status goes to the debug console
   const int status = co_await exited;
+  // the receive task ends here, so the event loop can finish and shut down
+  e1000_stop();
   KPRINT("init exited: ?\n", Dec(wait_status::shell_code(status)));
 }

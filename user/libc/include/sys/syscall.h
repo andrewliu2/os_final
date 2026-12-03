@@ -31,3 +31,7 @@
 #define SYS_pipe2 293
 #define SYS_execveat 322
 #define SYS_clone3 435
+
+// Ours, not Linux's (kernel/syscall/netdev.cc)
+#define SYS_getmac 1000
+#define SYS_net_drop 1001

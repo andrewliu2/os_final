@@ -12,7 +12,7 @@ comments before wiring anything to it.
 | `icmp.cc` | Echo replies (ping), and echo requests for the ping test |
 | `udp.cc` | UDP in/out with the pseudo-header checksum |
 | `tasks.cc` | Kernel-only parts: clock, async loopback delivery, the ping test |
-| `stubs.cc` | Weak placeholders for the Part 1 functions, so the kernel links before the driver is merged. Delete each one once its real version lands (see the Part 1 note below) |
+| `e1000.{h,cc}` | **Part 1:** the Intel e1000 driver: PCI, rings, `eth_send`, `e1000_mac`, the receive task, the frame-drop switch (see below) |
 
 Also part of Part 2:
 - `user/net/rdt.{h,c}`: sequence numbers, ACKs, and resends (500 ms, 20 tries)
@@ -42,12 +42,10 @@ Also part of Part 2:
   definition's parameters ever stop matching `net.h` (C++ would treat it as
   a different function), the kernel fails to link instead of quietly
   dropping every datagram.
-- **Part 1:** call `net_init()` once the card is up. It prints the chosen
-  address, and starts the ping test if one was compiled in. The stack also
-  initializes itself on first use. Never call into the stack with a driver
-  lock held that `eth_send` also takes. Include `net/net.h` in the driver,
-  and delete the `eth_send`/`e1000_mac` stubs from `stubs.cc` when the
-  driver lands, for the same reason as `udp_deliver`.
+- **Part 1:** `kernel_main` calls `e1000_init()` and then `net_init()`.
+  The driver's receive task calls `arp_receive`/`ip_receive` with no driver
+  lock held. The weak stubs (`stubs.cc`) are gone: without a card,
+  `eth_send` returns `-ENODEV` and `e1000_mac()` is all zeros, as before.
 
 ## Addresses (no DHCP)
 
@@ -128,3 +126,63 @@ In QEMU (needs Part 1's driver):
   terminal `tools/battleship_peer.py --listen 4390 -v` (the guest sends
   HELLO) or `--connect 127.0.0.1:14390` (the host starts). Add `--drop 0.2`
   for loss. It ends with a `STATS {...}` line with the resend counts.
+
+## Part 1: the driver, and running two VMs
+
+`kernel/net/e1000.cc` drives QEMU's `-device e1000` (Intel 82540EM, PCI
+8086:100E):
+
+1. `PCI::find`, map BAR 0 (128 KB of registers) with `VMM::map_device`,
+   turn on memory decoding and bus mastering (DMA) in the PCI command
+   register.
+2. Reset (`CTRL.RST`), mask every interrupt, set link up, read the MAC from
+   `RAL0`/`RAH0` (the EEPROM if those are empty).
+3. Two rings of 32 descriptors, each pointing at a 2 KB buffer in a page from
+   `physMem`. The card moves each ring's head, the driver only its tail.
+4. **No interrupts:** the kernel has no IOAPIC or MSI setup, so a task
+   (`rx_task`) polls the receive ring and yields between polls. It stops
+   when init exits (`e1000_stop`, from `kernel_main`), so the event loop can
+   still finish and shut down; `e1000_stop` prints the driver's counters.
+5. `eth_send` copies the frame into the next transmit buffer, under a spin
+   lock, and moves the tail. A full ring returns `-ENOBUFS`.
+
+No card (every ordinary test): `e1000_init` prints `e1000: no card` and
+nothing else changes.
+
+**Syscalls (ours, not Linux's):** `getmac(mac)` (1000) and
+`net_drop(percent)` (1001, `-1` only reads it), in `syscall/netdev.cc`, with
+libc wrappers in `unistd.h`.
+
+**Dropping frames on purpose:** the driver throws away `NET_DROP_PERCENT`%
+of received frames (default 0), to show the game's resends.
+
+**The Battleship disk, `bship.dir`:** `/sbin/init` (`src/launch.c`) reads
+the MAC: `..:01` runs `/bin/battleship 0.0.0.0` (player 1 waits),
+`..:02` runs `/bin/battleship 10.0.0.1` (player 2 calls), anything else
+plays the host at 10.0.2.2. Both binaries are committed; `make -C bship.dir`
+rebuilds them. `make bship.test` checks the no-card path.
+
+**Running it** (on a lab machine; the course QEMU there has the `socket`
+backend but not `user`, so `tools/run_usernet` doesn't run there):
+
+    tools/run_battleship                # both VMs side by side in tmux
+    tools/run_battleship --drop 20      # each driver drops 20% of frames
+    tools/run_battleship --ping 10      # each kernel pings the other at boot
+
+Or by hand, in two terminals, player 1 first: `tools/run_vm bship 1`,
+`tools/run_vm bship 2`. Kernel logs go to `build/bship.p1.debug` and
+`build/bship.p2.debug`, every frame to `build/bship.p1.pcap` and
+`build/bship.p2.pcap` (open them in Wireshark).
+
+Tested on brazilianite (scripted input, both VMs on one machine):
+- Both VMs come up, ARP resolves, 5/5 pings each way (the first about
+  20 ms with the ARP lookup, then about 0.1 ms).
+- No loss: a full 33-shot game, and both sides agree on the winner.
+- 20% loss on both sides: all 33 shots arrive and both consoles show the
+  same shots in the same order, but player 1 printed "Your turn" instead of
+  "Winner: peer" after its last ship sank (the game's end-of-game logic, not
+  the network).
+- Known issue: after `quit` the game's process never finishes exiting, so
+  init never exits and QEMU has to be stopped with ^c. It happens with the
+  receive task turned off too, so it isn't the driver.
+

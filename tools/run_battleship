@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Builds once, then starts both Battleship VMs side by side in tmux.
+#
+#   tools/run_battleship [--drop N] [--ping N] [test]     (test: bship)
+#
+#   --drop N   each driver throws away N% of the frames it receives, to show
+#              the game's resends (kernel built with -DNET_DROP_PERCENT=N)
+#   --ping N   each kernel pings the other N times at boot and prints the
+#              round trips in build/<test>.p<N>.debug (-DNET_PING_AT_BOOT=N)
+#
+# Left pane: player 1 (10.0.0.1). Right pane: player 2 (10.0.0.2). Type
+# "fire B7", "board" or "quit" in a pane. Ctrl-b then an arrow key moves
+# between panes; ^c in a pane ends that VM. Kernel logs and packet captures
+# are in build/<test>.p1.* and build/<test>.p2.*.
+#
+# Without tmux, it prints the two commands to run in two terminals.
+
+set -e
+cd "$(dirname "$0")/.."
+
+DROP=0
+PING=0
+TEST=bship
+while [ $# -gt 0 ]; do
+  case "$1" in
+  --drop) DROP=${2:?--drop needs a percentage}; shift 2 ;;
+  --ping) PING=${2:?--ping needs a count}; shift 2 ;;
+  -*) echo "unknown option $1" >&2; exit 1 ;;
+  *) TEST=$1; shift ;;
+  esac
+done
+
+# The two settings are compile-time flags: rebuild the two files that read
+# them whenever they change (the Makefile doesn't track UTCS_OPTS).
+OPTS="-O3 -DNET_DROP_PERCENT=$DROP -DNET_PING_AT_BOOT=$PING"
+mkdir -p build
+if [ "$(cat build/.net_opts 2> /dev/null)" != "$OPTS" ]; then
+  rm -f build/kernel/net/e1000.cc.o build/kernel/net/tasks.cc.o
+  echo "$OPTS" > build/.net_opts
+fi
+UTCS_OPTS="$OPTS" make -s "$TEST"
+
+PORT=${NET_PORT:-$((20000 + $(id -u) % 20000))}
+P1="NO_BUILD=1 NET_PORT=$PORT tools/run_vm $TEST 1"
+P2="NO_BUILD=1 NET_PORT=$PORT tools/run_vm $TEST 2"
+
+if ! command -v tmux > /dev/null; then
+  echo "No tmux. In two terminals, from $(pwd):"
+  echo "  $P1"
+  echo "  $P2"
+  exit 0
+fi
+
+SESSION=battleship-$$
+tmux new-session -d -s "$SESSION" -x 220 -y 50 "$P1; read -p 'player 1 done, Enter closes'"
+tmux split-window -h -t "$SESSION" "$P2; read -p 'player 2 done, Enter closes'"
+tmux select-pane -t "$SESSION:0.0"
+if [ -n "$TMUX" ]; then
+  tmux switch-client -t "$SESSION"
+else
+  tmux attach -t "$SESSION"
+fi

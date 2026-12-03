@@ -144,3 +144,7 @@ int socket(int domain, int type, int protocol) { return (int)syscall(41, domain,
 int bind(int fd, const struct sockaddr *address, socklen_t length) { return (int)syscall(49, fd, address, length); }
 ssize_t sendto(int fd, const void *buffer, size_t length, int flags, const struct sockaddr *address, socklen_t address_length) { return syscall(44, fd, buffer, length, flags, address, address_length); }
 ssize_t recvfrom(int fd, void *buffer, size_t length, int flags, struct sockaddr *address, socklen_t *address_length) { return syscall(45, fd, buffer, length, flags, address, address_length); }
+
+int getmac(unsigned char mac[6]) { return (int)syscall(SYS_getmac, mac); }
+
+int net_drop(int percent) { return (int)syscall(SYS_net_drop, percent); }

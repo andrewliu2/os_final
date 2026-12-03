@@ -28,5 +28,10 @@ int execveat(int dirfd, const char *path, char *const argv[],
              char *const envp[], int flags);
 int execv(const char *path, char *const argv[]);
 long syscall(long number, ...);
+// Ours (kernel/syscall/netdev.cc): the e1000's MAC address (-1, errno
+// ENODEV without a card), and the share of received frames the driver drops
+// on purpose (returns the old share; -1 only reads it).
+int getmac(unsigned char mac[6]);
+int net_drop(int percent);
 __attribute__((noreturn)) void _exit(int status);
 __END_DECLS
