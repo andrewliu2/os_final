@@ -34,7 +34,8 @@ sync<int64_t> Syscall::read(Thread thread) {
   const Process process = thread->process;
   const auto file = co_await Files::get(process, fd);
   if (file == nullptr || file->kind == FileKind::OUTPUT ||
-      file->kind == FileKind::DEBUG || file->kind == FileKind::PIPE_WRITE) { // BOGUS: hard-wired, see above
+      file->kind == FileKind::DEBUG || file->kind == FileKind::PIPE_WRITE ||
+      file->kind == FileKind::SOCKET) {
     co_return EBADF;
   }
   if (!user_range(buf.va(), len)) {
@@ -44,7 +45,6 @@ sync<int64_t> Syscall::read(Thread thread) {
   if (file->kind == FileKind::NODE && co_await file->node->is_dir()) {
     co_return Errno::EISDIR;
   }
-  // Nothing to read: Linux returns 0 without waiting.
   if (len == 0) {
     co_return 0;
   }

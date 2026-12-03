@@ -94,6 +94,10 @@ private:
   static sync<int64_t> dispatch(Thread thread, uint32_t number);
 
   // The system calls, one file each (<name>.cc).
+  static sync<int64_t> socket(Thread thread);
+  static sync<int64_t> bind(Thread thread);
+  static sync<int64_t> sendto(Thread thread);
+  static sync<int64_t> recvfrom(Thread thread);
   static sync<int64_t> dup3(Thread thread);
   static sync<int64_t> pipe2(Thread thread);
   static sync<int64_t> chdir(Thread thread);

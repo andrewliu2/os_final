@@ -40,7 +40,7 @@ struct SignalAction {
   uint64_t mask = 0;
 };
 
-enum class FileKind { INPUT, OUTPUT, DEBUG, NODE, PIPE_READ, PIPE_WRITE };
+enum class FileKind { INPUT, OUTPUT, DEBUG, NODE, PIPE_READ, PIPE_WRITE, SOCKET };
 
 struct Pipe {
   struct Data {
@@ -53,12 +53,28 @@ struct Pipe {
   Atomic<bool> writer{true};
 };
 
+struct Datagram {
+  Datagram *next = nullptr;
+  uint32_t ip;
+  uint16_t port, length;
+  char *bytes;
+};
+
+struct Socket {
+  uint16_t port = 0;
+  Socket *next = nullptr;
+  Datagram *head = nullptr, *tail = nullptr;
+  Queue<Event, NoLock> waiters{};
+  ~Socket();
+};
+
 struct OpenFile {
   FileKind kind;
   StrongRef<Node> node;
   Mutex<int64_t> offset{0};
   StrongRef<Pipe> pipe;
   int mode = 0;
+  Socket socket;
 
   OpenFile(FileKind kind, StrongRef<Node> node = {}) : kind(kind), node(node) {}
   OpenFile(FileKind kind, StrongRef<Pipe> pipe) : kind(kind), pipe(pipe) {}

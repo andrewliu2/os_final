@@ -31,6 +31,7 @@
 #define ENOSYS 38
 #define ELOOP 40
 #define EOVERFLOW 75
+#define EADDRINUSE 98
 
 __BEGIN_DECLS
 extern int errno;

@@ -56,7 +56,7 @@ sync<int64_t> Syscall::write(Thread thread) {
   const Process process = thread->process;
   const auto file = co_await Files::get(process, fd);
   if (file == nullptr || file->kind == FileKind::INPUT ||
-      file->kind == FileKind::PIPE_READ) { // BOGUS: hard-wired, see above
+      file->kind == FileKind::PIPE_READ || file->kind == FileKind::SOCKET) {
     co_return EBADF;
   }
   if (file->kind == FileKind::NODE && file->mode == 0) co_return EBADF;
@@ -111,11 +111,10 @@ sync<int64_t> Syscall::write(Thread thread) {
     }
     co_return done;
   }
-  // The most one write sends: the rest is a short write.
   if (!co_await VMM::copy_in(process, bytes, buf, n)) {
     co_return EFAULT;
   }
-  if (file->kind == FileKind::OUTPUT) { // BOGUS: hard-wired, see above
+  if (file->kind == FileKind::OUTPUT) {
     co_await Console::write(bytes, n);
   } else {
     debug_write(bytes, n);
