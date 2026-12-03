@@ -1,11 +1,19 @@
-#include <netinet/in.h>
+#include "rdt_conn.h"
 #include <sched.h>
-#include <sys/socket.h>
+#include <time.h>
 #include <unistd.h>
 
-static int fd;
-static struct sockaddr_in peer;
-static unsigned seq;
+static struct rdt_conn connection;
+enum phase {
+  SEND_HELLO, WAIT_HELLO, WAIT_START, SEND_START, THEIR_TURN, MY_TURN,
+  SEND_FIRE, WAIT_RESULT, SEND_RESULT, SEND_GAMEOVER, SEND_QUIT, FINISHED
+};
+static enum phase phase;
+enum command { NONE, BOARD, QUIT, FIRE };
+static int console_command;
+static int shot_row, shot_col;
+static char reply[64];
+static uint64_t finished_at;
 static char own[10][10], opponent[10][10];
 static int remaining = 17;
 static unsigned char ships[10][10];
@@ -57,16 +65,6 @@ static char *token(char **p) {
     *(*p)++ = 0;
   return s;
 }
-static void send_message(const char *type, const char *args) {
-  char buf[128], *p = number(buf, __atomic_add_fetch(&seq, 1, __ATOMIC_RELAXED));
-  *p++ = ' ';
-  p = word(p, type);
-  if (*args) {
-    *p++ = ' ';
-    p = word(p, args);
-  }
-  sendto(fd, buf, p - buf, 0, (struct sockaddr *)&peer, sizeof(peer));
-}
 static void boards(void) {
   char line[32];
   output("Own board\n  1234567890\n");
@@ -97,65 +95,151 @@ static void result_line(int r, int c, const char *result) {
   *p++ = '\n';
   write(1, line, p - line);
 }
-void network_thread(void) {
-  char buf[128];
-  for (;;) {
-    ssize_t n = recvfrom(fd, buf, sizeof(buf) - 1, 0, 0, 0);
-    if (n <= 0)
-      continue;
-    buf[n] = 0;
-    char *p = buf;
-    token(&p);
-    char *type = token(&p);
-    if (equal(type, "FIRE")) {
-      int r = parse_number(&p);
-      while (*p == ' ')
-        p++;
-      int c = parse_number(&p);
-      if (r < 0 || r >= 10 || c < 0 || c >= 10)
-        continue;
-      int hit = own[r][c] == 'S';
+static char *coordinates(char *p, int r, int c) {
+  p = number(p, r);
+  *p++ = ' ';
+  return number(p, c);
+}
+static void my_turn(void) {
+  phase = MY_TURN;
+  output("Your turn\n");
+}
+static void finish(void) {
+  phase = FINISHED;
+  finished_at = rdt_now_ms();
+}
+static void receive_message(char *msg) {
+  char *type = token(&msg);
+  if (equal(type, "QUIT")) {
+    output("Peer quit\n");
+    finish();
+  } else if (phase == WAIT_HELLO && equal(type, "HELLO")) {
+    phase = SEND_START;
+  } else if (phase == WAIT_START && equal(type, "START")) {
+    my_turn();
+  } else if (phase == THEIR_TURN && equal(type, "GAMEOVER") && equal(msg, "peer")) {
+    output("Winner: you\n");
+    finish();
+  } else if (equal(type, "FIRE") || equal(type, "RESULT")) {
+    if (*msg < '0' || *msg > '9')
+      return;
+    int r = parse_number(&msg);
+    if (*msg++ != ' ' || *msg < '0' || *msg > '9')
+      return;
+    int c = parse_number(&msg);
+    if (r < 0 || r >= 10 || c < 0 || c >= 10)
+      return;
+    if (phase == THEIR_TURN && equal(type, "FIRE")) {
       int ship = ships[r][c];
-      if (hit) {
-        own[r][c] = 'X';
+      char *cell = &own[r][c];
+      int sunk = 0;
+      if (*cell == 'S') {
         remaining--;
-        ship_remaining[ship]--;
-      } else if (own[r][c] == '.')
-        own[r][c] = 'o';
-      const char *status = !hit ? "MISS" : ship_remaining[ship] ? "HIT" : "SUNK";
-      char args[48], *q = number(args, r);
-      *q++ = ' ';
-      q = number(q, c);
-      *q++ = ' ';
-      q = word(q, status);
-      if (equal(status, "SUNK")) {
-        *q++ = ' ';
-        q = word(q, ship_name[ship]);
+        sunk = --ship_remaining[ship] == 0;
+        *cell = 'X';
+      } else if (*cell == '.') {
+        *cell = 'o';
       }
-      *q = 0;
-      send_message("RESULT", args);
+      const char *status = sunk ? "SUNK" : *cell == 'X' ? "HIT" : "MISS";
+      char *p = coordinates(word(reply, "RESULT "), r, c);
+      *p++ = ' ';
+      p = word(p, status);
+      if (sunk) {
+        *p++ = ' ';
+        p = word(p, ship_name[ship]);
+      }
+      *p = 0;
       result_line(r, c, status);
-      if (!remaining) {
-        output("Winner: peer\n");
-        send_message("GAMEOVER", "peer");
-      }
-    } else if (equal(type, "RESULT")) {
-      int r = parse_number(&p);
-      while (*p == ' ')
-        p++;
-      int c = parse_number(&p);
-      char *status = token(&p);
-      if (r >= 0 && r < 10 && c >= 0 && c < 10) {
-        opponent[r][c] = equal(status, "MISS") ? 'o' : 'X';
-        result_line(r, c, status);
-      }
-    } else if (equal(type, "GAMEOVER"))
-      output("Winner: you\n");
-    else if (equal(type, "QUIT"))
-      output("Peer quit\n");
-    else if (equal(type, "HELLO"))
-      send_message("START", "");
+      phase = SEND_RESULT;
+    } else if (phase == WAIT_RESULT && equal(type, "RESULT") && r == shot_row && c == shot_col) {
+      char *status = token(&msg);
+      if (!equal(status, "HIT") && !equal(status, "MISS") && !equal(status, "SUNK"))
+        return;
+      opponent[r][c] = equal(status, "MISS") ? 'o' : 'X';
+      result_line(r, c, status);
+      phase = THEIR_TURN;
+    }
   }
+}
+static void send_pending(void) {
+  if (connection.r.waiting)
+    return;
+  switch (phase) {
+  case SEND_HELLO:
+    rdt_conn_send(&connection, "HELLO");
+    phase = WAIT_START;
+    break;
+  case SEND_START:
+    rdt_conn_send(&connection, "START");
+    phase = THEIR_TURN;
+    break;
+  case SEND_FIRE: {
+    char msg[24];
+    *coordinates(word(msg, "FIRE "), shot_row, shot_col) = 0;
+    rdt_conn_send(&connection, msg);
+    phase = WAIT_RESULT;
+    break;
+  }
+  case SEND_RESULT:
+    rdt_conn_send(&connection, reply);
+    if (remaining)
+      my_turn();
+    else {
+      output("Winner: peer\n");
+      phase = SEND_GAMEOVER;
+    }
+    break;
+  case SEND_GAMEOVER:
+    rdt_conn_send(&connection, "GAMEOVER peer");
+    finish();
+    break;
+  case SEND_QUIT:
+    rdt_conn_send(&connection, "QUIT");
+    finish();
+    break;
+  default:
+    break;
+  }
+}
+void network_thread(void) {
+  for (;;) {
+    send_pending();
+    int command = __atomic_exchange_n(&console_command, NONE, __ATOMIC_ACQ_REL);
+    if (command == BOARD) {
+      boards();
+    } else if (command == QUIT && phase != FINISHED && remaining) {
+      if (phase == WAIT_HELLO)
+        _exit(0);
+      phase = SEND_QUIT;
+    } else if (command >= FIRE) {
+      int cell = command - FIRE;
+      if (phase != MY_TURN)
+        output("Wait for your turn\n");
+      else if (opponent[cell / 10][cell % 10] != '.')
+        output("Already fired there\n");
+      else {
+        shot_row = cell / 10;
+        shot_col = cell % 10;
+        phase = SEND_FIRE;
+      }
+    }
+    if (phase == FINISHED && !connection.r.waiting &&
+        rdt_now_ms() - finished_at >= 6 * RDT_RESEND_MS)
+      _exit(0);
+    char msg[RDT_MAX_MSG];
+    int received = rdt_conn_poll(&connection, msg, sizeof(msg), 5);
+    if (received == RDT_GAVE_UP) {
+      output("Peer stopped responding\n");
+      _exit(1);
+    }
+    if (received == 1)
+      receive_message(msg);
+  }
+}
+static void submit(int command) {
+  while (__atomic_load_n(&console_command, __ATOMIC_ACQUIRE) != NONE)
+    sched_yield();
+  __atomic_store_n(&console_command, command, __ATOMIC_RELEASE);
 }
 static int address(const char *s, uint32_t *out) {
   unsigned parts[4];
@@ -173,26 +257,25 @@ static int address(const char *s, uint32_t *out) {
   }
   if (*s)
     return -1;
-  *out = htonl(parts[0] << 24 | parts[1] << 16 | parts[2] << 8 | parts[3]);
+  *out = parts[0] << 24 | parts[1] << 16 | parts[2] << 8 | parts[3];
   return 0;
 }
 int main(int argc, char **argv) {
-  if (argc < 2 || address(argv[1], &peer.sin_addr.s_addr)) {
-    output("usage: battleship peer-ip [loopback-second]\n");
+  uint32_t peer_ip;
+  if (argc < 2 || address(argv[1], &peer_ip)) {
+    output("usage: battleship peer-ip (0.0.0.0 to listen)\n");
     return 1;
   }
   int port = 4390, remote = 4390;
 #ifdef UDP_LOOPBACK
   if (argc > 2) {
     port = 4391;
+    peer_ip = 0;
   } else
     remote = 4391;
 #endif
-  peer.sin_family = AF_INET;
-  peer.sin_port = htons(remote);
-  struct sockaddr_in local = {.sin_family = AF_INET, .sin_port = htons(port)};
-  fd = socket(AF_INET, SOCK_DGRAM, 0);
-  if (fd < 0 || bind(fd, (struct sockaddr *)&local, sizeof(local)) < 0) {
+  phase = peer_ip ? SEND_HELLO : WAIT_HELLO;
+  if (rdt_conn_open(&connection, port, peer_ip, remote) < 0) {
     output("socket bind failed\n");
     return 1;
   }
@@ -213,7 +296,6 @@ int main(int argc, char **argv) {
     return 1;
   }
   output("game listening\n");
-  send_message("HELLO", "");
   char line[64];
   int used = 0;
   char ch;
@@ -226,10 +308,9 @@ int main(int argc, char **argv) {
     line[used] = 0;
     used = 0;
     if (equal(line, "board"))
-      boards();
+      submit(BOARD);
     else if (equal(line, "quit")) {
-      send_message("QUIT", "");
-      return 0;
+      break;
     } else if (line[0] == 'f' && line[1] == 'i' && line[2] == 'r' && line[3] == 'e' &&
                line[4] == ' ') {
       char *p = line + 5;
@@ -240,15 +321,15 @@ int main(int argc, char **argv) {
         r -= 'A';
       int c = parse_number(&p) - 1;
       if (r >= 0 && r < 10 && c >= 0 && c < 10 && !*p) {
-        char msg[32], *q = number(msg, r);
-        *q++ = ' ';
-        q = number(q, c);
-        *q = 0;
-        send_message("FIRE", msg);
+        submit(FIRE + r * 10 + c);
       } else
         output("Invalid coordinate\n");
     } else
       output("Commands: fire B7, board, quit\n");
   }
-  return 0;
+  submit(QUIT);
+  for (;;) {
+    struct timespec delay = {1, 0};
+    nanosleep(&delay, 0);
+  }
 }
